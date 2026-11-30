@@ -11,6 +11,7 @@ To see what is done, what is still open and the plan for production, read the **
 | Doc | What's in it |
 |---|---|
 | [PROJECT_PROGRESS.md](PROJECT_PROGRESS.md) | Project progress update: status, architecture, costs, risks, roadmap |
+| [COMMANDS.md](COMMANDS.md) | When to use `make`, `docker` and `terraform`, and how to run the shop locally with Docker |
 | [staging/README.md](staging/README.md) | Full staging setup: Terraform, deploy, access, backup and restore |
 | [staging/github-oidc/README.md](staging/github-oidc/README.md) | One-time GitHub OIDC deploy role (no AWS keys in GitHub) |
 | [DEPLOYMENT_SUMMARY.md](DEPLOYMENT_SUMMARY.md) | Short summary of the current setup |
@@ -108,7 +109,7 @@ AWS Systems Manager (SSM) replaces SSH. The SSM Agent on the instance makes an o
 This project uses three SSM features:
 
 - **Session Manager** (`aws ssm start-session`): a shell on the node.
-- **Port forwarding** (`AWS-StartPortForwardingSession`): Grafana, Prometheus and the K3s API on your machine.
+- **Port forwarding** (`AWS-StartPortForwardingSession`): Grafana and Prometheus on your machine.
 - **Run Command** (`aws ssm send-command`): how CD runs the deploy script on the node, through [staging/ssm-run.sh](staging/ssm-run.sh).
 
 Common problems:
@@ -186,7 +187,9 @@ docker compose up -d     # start; the shop is at http://localhost
 docker compose down      # stop
 ```
 
-Add `-f docker-compose.monitoring.yml` to also run Prometheus and Grafana.
+Add `-f docker-compose.monitoring.yml` to also run Prometheus (http://localhost:9090) and Grafana (http://localhost:3300, admin / admin).
+
+See [COMMANDS.md](COMMANDS.md) for more local commands, the warnings you can ignore, and when to use `make`, `docker` or `terraform`.
 
 ## Cost
 

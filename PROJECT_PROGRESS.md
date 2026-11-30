@@ -12,6 +12,8 @@ _As of 30 Nov 2026 · @Hiu_
 - **Terraform checks job:** `fmt`, `validate` and `tflint` pass on `staging/` and `staging/github-oidc/`. `trivy` found 6 HIGH/CRITICAL issues; each is listed in [.trivyignore](.trivyignore) with a reason (2 accepted by design, 3 to fix by 2027-01-31, after which CI fails).
 - **Lint job:** ShellCheck on every tracked script and actionlint on the workflows, both passing. Two real warnings were fixed.
 - **Deploys now wait for all of it:** CD runs only after sync check, kubeconform, lint, Terraform checks and the kind job are green.
+- **First fully green run of the whole pipeline (Nov 30).** All 6 jobs passed on `staging`: sync check (8s), kubeconform (10s), lint (18s), Terraform checks (33s), kind deploy + user journey (5m59s) and deploy to staging (4m42s), about 11 minutes from push to live. The user-journey test passed in all three places: kind, on the server and through the public URL. Section 4 lists each job, its files and why it exists.
+- **Command guide ([COMMANDS.md](COMMANDS.md)).** One page on when to use `make` (staging start/stop/restore, manifest regeneration), `docker` (local runs and CI tooling) and `terraform` (infrastructure changes only; CD runs `apply`). It also documents running the whole shop locally with Docker Compose at no AWS cost. Checked on Nov 30: the storefront and catalogue API returned HTTP 200 at http://localhost.
 
 **Earlier (Nov 25–26):**
 
@@ -31,7 +33,7 @@ _As of 30 Nov 2026 · @Hiu_
 | Workstream | Status | Where it stands (Nov 30) |
 | --- | --- | --- |
 | CI checks | ✅ Done | Sync check, kubeconform + Helm lint, ShellCheck + actionlint, kind deploy on every push and PR |
-| End-to-end tests | ✅ Done | User-journey test (browse → login → cart → order) wired into kind, the server and the live URL; passed against staging, kind and server runs not yet seen |
+| End-to-end tests | ✅ Done | User-journey test (browse → login → cart → order) wired into kind, the server and the live URL; passed in all three in the Nov 30 pipeline run |
 | IaC checks | 🟡 Partly done | fmt, validate, tflint pass; trivy has 3 open findings (IMDSv2, ALB headers, unencrypted disk) due 2027-01-31 |
 | Infrastructure as Code | ✅ Done | Terraform builds VPC, EC2, ALB, ACM, Route 53, IAM, CloudWatch and DLM; state in S3 + DynamoDB lock |
 | CD to staging | ✅ Done | Runs only after green CI; apply, start server, deploy over SSM, end-to-end curl |
@@ -100,6 +102,27 @@ Each choice traded scale for low cost and simplicity, which suits a single stagi
 ## 4. CI/CD pipeline
 
 CI blocks broken manifests before anything reaches AWS; only a fully green CI run on `staging` calls CD, which rebuilds staging from code and checks that the live site answers.
+
+```
+push / PR (any branch)
+ ├─ Sync check ────────┐
+ ├─ kubeconform ───────┼─► kind deploy + user journey ─┐
+ ├─ Lint ──────────────┼───────────────────────────────┤
+ └─ Terraform checks ──┴───────────────────────────────┴─► Deploy staging (push to staging only)
+```
+
+The four fast checks run in parallel; the kind test waits for the two manifest checks, because there is no point deploying YAML that is invalid or out of sync. Each layer catches cheaper mistakes before a slower or costlier step runs.
+
+**Jobs and the files behind them** (times from the Nov 30 run):
+
+| Job | Time | Files it uses | What it catches |
+| --- | --- | --- | --- |
+| Sync check | 8s | [deploy/kubernetes/Makefile](deploy/kubernetes/Makefile) (`check-complete-demo`), [Dockerfile](deploy/kubernetes/Dockerfile), `manifests/`, `complete-demo.yaml` | A manifest edited without regenerating `complete-demo.yaml`, the file that is actually deployed |
+| kubeconform + Helm lint | 10s | Every YAML under `deploy/kubernetes/`, [helm-chart/](deploy/kubernetes/helm-chart/) | Wrong `apiVersion`, unknown or misspelled fields, a chart that does not render; no cluster needed |
+| Lint | 18s | Every tracked `*.sh`, [.github/workflows/](.github/workflows/) | Shell bugs in the deploy scripts and broken workflow syntax before they fail mid-deploy |
+| Terraform checks | 33s | [staging/](staging/), [staging/github-oidc/](staging/github-oidc/), [.tflint.hcl](.tflint.hcl), [.trivyignore](.trivyignore) | Unformatted or invalid Terraform, AWS provider mistakes, new HIGH/CRITICAL security misconfigurations; matters because CD applies with `-auto-approve` |
+| kind deploy + user journey | 5m59s | `complete-demo.yaml`, [tests/smoke/user-journey.sh](tests/smoke/user-journey.sh) | A shop that deploys but does not work, such as the Nov 26 add-to-cart bug; costs nothing in AWS |
+| Deploy staging | 4m42s | [cd.yml](.github/workflows/cd.yml), `staging/*.tf`, [ssm-run.sh](staging/ssm-run.sh), [remote-deploy.sh](staging/remote-deploy.sh), `manifests-monitoring/`, `user-journey.sh` | Infrastructure drift, a failed rollout on the real server, or a broken network path (DNS, TLS, ALB) |
 
 **CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml), every push and pull request):
 
@@ -190,7 +213,7 @@ For a staging demo I put low cost and simplicity first, accepting risks only whe
 | Risk | What I did | Still open |
 | --- | --- | --- |
 | Broken change reaches AWS | CD runs only after a fully green CI run: lint, Terraform checks, and a full kind deploy with the user-journey test | CD runs `terraform apply -auto-approve` with no plan review |
-| Shop loads but login, cart or checkout is broken | User-journey test places a real order in kind, on the server and through the public URL after every deploy | Kind and server-side runs not yet seen on GitHub / in a CD deploy |
+| Shop loads but login, cart or checkout is broken | User-journey test places a real order in kind, on the server and through the public URL after every deploy | Covers one happy path only; payment and shipping failures are not tested |
 | Two deploys clash | One deploy path, a concurrency group and the DynamoDB lock | None |
 | Server or AZ lost | **Daily EBS snapshot, 7 kept; `make restore AZ=a\|b\|c`** rebuilds the server in any AZ | Up to 24 hours of data since the last snapshot |
 | Database data lost | Accepted for a demo: databases use emptyDir storage | A pod restart wipes orders and users; use persistent volumes |

@@ -56,6 +56,19 @@ sudo kubectl get pods -A
 Grafana and Prometheus are only reachable through SSM port forwarding; see
 [staging/README.md](staging/README.md#monitoring-prometheus--grafana).
 
+## Running Locally (no AWS)
+
+The whole shop also runs on a laptop with Docker Compose, at no AWS cost:
+
+```bash
+cd sock-shop-devops/deploy/docker-compose
+docker compose up -d     # shop at http://localhost
+docker compose down      # stop
+```
+
+When to use `make`, `docker` or `terraform`, local monitoring URLs and warnings you can
+ignore are in [COMMANDS.md](COMMANDS.md).
+
 ## Cost Estimate
 
 Running 24/7 (the idle alarm lowers the real EC2 cost):
@@ -93,5 +106,6 @@ terraform destroy
 ## Related Docs
 
 - [staging/README.md](staging/README.md): infrastructure, access, monitoring, troubleshooting
+- [COMMANDS.md](COMMANDS.md): when to use make, docker and terraform; running locally with Docker
 - [AWS_CREDENTIALS_SETUP.md](AWS_CREDENTIALS_SETUP.md): AWS credentials setup
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md): past issues and fixes
