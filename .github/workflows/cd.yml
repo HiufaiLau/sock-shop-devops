@@ -80,6 +80,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # $INSTANCE_ID is expanded by the inner bash (it is in the env).
+          # shellcheck disable=SC2016
           timeout 600 bash -c 'until aws ssm describe-instance-information \
               --filters "Key=InstanceIds,Values=$INSTANCE_ID" \
               --query "InstanceInformationList[0].PingStatus" --output text | grep -q Online; do
@@ -91,7 +93,8 @@ jobs:
         run: |
           set -euo pipefail
           KEY="deploy-bundles/staging/${DEPLOY_SHA}.tgz"
-          tar -czf /tmp/bundle.tgz deploy/kubernetes/complete-demo.yaml deploy/kubernetes/manifests-monitoring
+          tar -czf /tmp/bundle.tgz deploy/kubernetes/complete-demo.yaml deploy/kubernetes/manifests-monitoring \
+            tests/smoke/user-journey.sh
           aws s3 cp /tmp/bundle.tgz "s3://${BUNDLE_BUCKET}/${KEY}"
           URL=$(aws s3 presign "s3://${BUNDLE_BUCKET}/${KEY}" --expires-in 1800)
           echo "::add-mask::${URL}"
@@ -117,12 +120,13 @@ jobs:
           for i in $(seq 1 30); do
             if curl -fsS -o /dev/null -w "HTTP %{http_code}\n" "$APP_URL/"; then
               echo "Sock Shop is live at $APP_URL"
-              exit 0
+              break
             fi
+            [ "$i" -eq 30 ] && { echo "Sock Shop not reachable at $APP_URL"; exit 1; }
             echo "Not reachable yet ($i/30)..."; sleep 10
           done
-          echo "Sock Shop not reachable at $APP_URL"
-          exit 1
+          # Same journey as on the node, now through Route 53 + ALB + TLS.
+          bash tests/smoke/user-journey.sh "$APP_URL"
 
       - name: Clean up bundle
         if: always()

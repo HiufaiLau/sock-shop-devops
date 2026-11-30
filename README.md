@@ -124,16 +124,24 @@ Common problems:
 
 1. **Manifest sync check**: `complete-demo.yaml` matches its source manifests.
 2. **Validation**: kubeconform, `helm lint`, and validation of the rendered Helm chart.
-3. **Kind smoke test** (needs 1 and 2): creates a Kubernetes cluster on the runner, deploys everything, waits for all rollouts and curls the front-end.
+3. **Lint**: ShellCheck on the shell scripts, actionlint on the workflows (including the bash in their `run:` steps).
+4. **Terraform checks** on `staging/` and `staging/github-oidc/`: `terraform fmt -check`, `terraform validate`, tflint ([.tflint.hcl](.tflint.hcl)) and a trivy misconfiguration scan (HIGH/CRITICAL). Accepted and still-open findings are listed with reasons in [.trivyignore](.trivyignore); the open ones expire, so CI fails again until they are fixed.
+5. **Kind smoke test** (needs 1 and 2): creates a Kubernetes cluster on the runner, deploys everything, waits for all rollouts, curls the front-end and runs the user-journey test.
 
-**CD** ([cd.yml](.github/workflows/cd.yml)) runs only when all three CI jobs are green and the push is to `staging`. It:
+The **user-journey test** ([tests/smoke/user-journey.sh](tests/smoke/user-journey.sh)) shops like a real user: catalogue → login as the demo user → empty cart → add an item → check the cart → checkout. It runs in the kind job, on the node after each staging deploy, and through the public URL. You can run it by hand against any environment (needs `curl` and `jq`; each run places one order for the demo user):
+
+```bash
+tests/smoke/user-journey.sh https://sockshop-staging.link
+```
+
+**CD** ([cd.yml](.github/workflows/cd.yml)) runs only when all CI jobs are green and the push is to `staging`. It:
 
 1. Assumes the deploy role through GitHub OIDC.
 2. Runs `terraform apply`, so the infrastructure matches the code.
 3. Starts the instance if the idle alarm stopped it, and waits for the SSM agent.
 4. Uploads the manifests to S3 behind a 30-minute presigned link.
-5. Runs `kubectl apply` on the node over SSM (no SSH).
-6. Checks https://sockshop-staging.link end to end, then deletes the bundle from S3.
+5. Runs `kubectl apply` on the node over SSM (no SSH), then the smoke tests and the user-journey test against the NodePort.
+6. Checks https://sockshop-staging.link end to end, including the user-journey test, then deletes the bundle from S3.
 
 CD deploys exactly the commit CI tested, and a concurrency group stops two deploys running at once.
 

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs ON the K3s server (sent by CD through ssm-run.sh).
 # Downloads the manifest bundle for this commit, applies the shop and the
-# monitoring stack, waits for rollouts and smoke-tests the front-end NodePort.
+# monitoring stack, waits for rollouts and smoke-tests the front-end NodePort
+# (front page + tests/smoke/user-journey.sh, shipped in the bundle).
 #
 # __BUNDLE_URL__ is replaced by CD with a short-lived presigned S3 URL.
 set -euo pipefail
@@ -113,6 +114,15 @@ for i in $(seq 1 30); do
   [ "$i" -eq 30 ] && { echo "front-end did not answer on :30080"; dump_debug sock-shop; exit 1; }
   sleep 5
 done
+
+echo "=== Smoke test: user journey (catalogue -> login -> cart -> checkout) ==="
+if ! command -v jq >/dev/null; then
+  apt-get install -y -qq jq >/dev/null || { apt-get update -qq && apt-get install -y -qq jq >/dev/null; }
+fi
+if ! bash tests/smoke/user-journey.sh http://127.0.0.1:30080; then
+  dump_debug sock-shop
+  exit 1
+fi
 
 echo "=== Smoke test: Prometheus and Grafana (in-cluster only) ==="
 curl -fsS -o /dev/null -w "prometheus HTTP %{http_code}\n" http://127.0.0.1:31090/-/ready

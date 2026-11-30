@@ -4,7 +4,7 @@
 #
 # Uses AWS_PROFILE (default "sockshop", account 414772274298) and eu-central-1.
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")" || exit 1
 
 export AWS_PROFILE="${AWS_PROFILE:-sockshop}"
 export AWS_REGION="${AWS_REGION:-eu-central-1}"

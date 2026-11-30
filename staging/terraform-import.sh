@@ -25,7 +25,7 @@ echo "✓ VPC ID: $VPC_ID"
 
 # Get subnets (in order)
 SUBNETS=$(aws ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC_ID" "Name=tag:Name,Values=sockshop-staging-vpc-public-*" --query 'Subnets | sort_by(@, &AvailabilityZone)[*].SubnetId' --output text)
-SUBNET_ARRAY=($SUBNETS)
+read -ra SUBNET_ARRAY <<< "$SUBNETS"
 echo "✓ Found ${#SUBNET_ARRAY[@]} subnets"
 
 # Internet Gateway
