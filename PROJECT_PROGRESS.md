@@ -1,12 +1,19 @@
 # Sock Shop DevOps: Project Progress Update
 
-_As of 26 Nov 2026 · @Hiu_
+_As of 30 Nov 2026 · @Hiu_
 
 ## Summary
 
 **Staging is finished and live; production has not started.** Sock Shop, a 14-service demo shop, now goes from `git push` to https://sockshop-staging.link with no manual steps. CI checks every push, and only a fully green run hands over to CD, which builds AWS with Terraform and deploys over SSM.
 
-**What changed since the Nov 23 report (Nov 25):**
+**What changed since Nov 26 (Nov 30): real tests and stricter CI.**
+
+- **User-journey test** ([tests/smoke/user-journey.sh](tests/smoke/user-journey.sh)). It walks catalogue → login → empty cart → add the cheapest item → check the cart → place an order, retries while services start, and names the failing step with its HTTP status and response. Against staging all 6 steps passed and created a real order; a wrong password and an unreachable host both fail with exit 1. It now runs in the kind job, on the server after each deploy, and against the public URL at the end of CD.
+- **Terraform checks job:** `fmt`, `validate` and `tflint` pass on `staging/` and `staging/github-oidc/`. `trivy` found 6 HIGH/CRITICAL issues; each is listed in [.trivyignore](.trivyignore) with a reason (2 accepted by design, 3 to fix by 2027-01-31, after which CI fails).
+- **Lint job:** ShellCheck on every tracked script and actionlint on the workflows, both passing. Two real warnings were fixed.
+- **Deploys now wait for all of it:** CD runs only after sync check, kubeconform, lint, Terraform checks and the kind job are green.
+
+**Earlier (Nov 25–26):**
 
 - **GitHub OIDC is live.** CD now assumes a short-lived IAM role; no AWS access keys are stored in GitHub. This closes the top security item from the last report.
 - **Daily disk backups and one-command restore.** An EBS snapshot runs at 03:00 UTC and 7 are kept (~$2/month). `make restore AZ=b` rebuilds the server from a snapshot in any availability zone in about 15–20 minutes.
@@ -15,15 +22,17 @@ _As of 26 Nov 2026 · @Hiu_
 - **Add to cart fixed (Nov 26).** The cart and orders databases used the untagged `mongo` image, which now pulls MongoDB 8.x. The 2017 carts service's driver can't talk to it (`Unsupported OP_QUERY command`), so every add to cart returned HTTP 500. Both databases are now pinned to `mongo:4.4.0`, matching the Helm chart.
 - **Grafana dashboards are provisioned from code**, and stale docs and scripts were cleaned up (Nov 23).
 
-**Still open:** production environment and promotion, `terraform plan` review before apply, alerting (Alertmanager), persistent database storage, secrets (Grafana is still admin/admin) and the K3s 1.27 upgrade. All work is on the `staging` branch; nothing is merged to `master` yet.
+**Still open:** production environment and promotion, `terraform plan` review before apply, alerting (Alertmanager), persistent database storage, secrets (Grafana is still admin/admin), the 3 open trivy findings (due 2027-01-31) and the K3s 1.27 upgrade. All work is on the `staging` branch; nothing is merged to `master` yet.
 
 ## Status at a glance
 
-7 of 13 workstreams are done, 3 are partly done and 3 have not started. Everything in the "Not started" rows belongs to production.
+8 of 15 workstreams are done, 4 are partly done and 3 have not started. Everything in the "Not started" rows belongs to production.
 
-| Workstream | Status | Where it stands (Nov 26) |
+| Workstream | Status | Where it stands (Nov 30) |
 | --- | --- | --- |
-| CI checks | ✅ Done | Sync check, kubeconform + Helm lint, kind smoke test on every push and PR |
+| CI checks | ✅ Done | Sync check, kubeconform + Helm lint, ShellCheck + actionlint, kind deploy on every push and PR |
+| End-to-end tests | ✅ Done | User-journey test (browse → login → cart → order) wired into kind, the server and the live URL; passed against staging, kind and server runs not yet seen |
+| IaC checks | 🟡 Partly done | fmt, validate, tflint pass; trivy has 3 open findings (IMDSv2, ALB headers, unencrypted disk) due 2027-01-31 |
 | Infrastructure as Code | ✅ Done | Terraform builds VPC, EC2, ALB, ACM, Route 53, IAM, CloudWatch and DLM; state in S3 + DynamoDB lock |
 | CD to staging | ✅ Done | Runs only after green CI; apply, start server, deploy over SSM, end-to-end curl |
 | Network lockdown | ✅ Done | Ports 22 and 6443 closed; only NodePort 30080 from the ALB |
@@ -85,6 +94,8 @@ Each choice traded scale for low cost and simplicity, which suits a single stagi
 | DLM snapshots | Daily EBS snapshot, 7 kept | ~$2/month for a full-disk restore point in any AZ | No backup, or Velero |
 | Reusable CD workflow | CI calls `cd.yml` only after every check passes | One deploy path; a red build can never reach AWS | Separate CI and CD triggers |
 | kind in CI | Spins up Kubernetes inside the GitHub runner | Catches broken manifests for free before AWS is touched | Testing only on AWS |
+| User-journey test in bash + curl | One script walks browse → login → cart → order; runs in kind, on the server and on the live URL | No extra tools on the server beyond `jq`; the same test everywhere | Browser tests (Playwright), or only checking the home page |
+| trivy with an expiring `.trivyignore` | Scans Terraform for misconfigurations; each exception has a reason, open ones an end date | Known gaps stay visible and come back as CI failures instead of being forgotten | Fixing everything at once, or not scanning |
 
 ## 4. CI/CD pipeline
 
@@ -94,8 +105,21 @@ CI blocks broken manifests before anything reaches AWS; only a fully green CI ru
 
 1. **Sync check:** `complete-demo.yaml` must match the individual manifests, so the two never drift.
 2. **kubeconform + Helm lint:** validates every Kubernetes YAML and the rendered Helm chart against Kubernetes 1.27.
-3. **kind smoke test:** creates a temporary cluster in the runner, deploys the full shop, waits for every deployment, then curls the front-end.
-4. **Deploy staging:** only on a push to `staging`, and only after steps 1–3 pass, CI calls `cd.yml` as a reusable workflow.
+3. **Lint:** ShellCheck on every tracked script and actionlint on the workflow files (including the bash inside `run:` steps). `staging/user-data.sh` is left as is, because editing it makes Terraform modify the server; `install/` is an unused upstream installer and is skipped. The two false positives are switched off inline with a comment.
+4. **Terraform checks:** `terraform fmt`, `validate` and `tflint` ([.tflint.hcl](.tflint.hcl)) on `staging/` and `staging/github-oidc/`, then `trivy config` for HIGH/CRITICAL misconfigurations. Exceptions live in [.trivyignore](.trivyignore), each with a reason; open ones carry an expiry date.
+5. **kind deploy test:** creates a temporary cluster in the runner, deploys the full shop, waits for every deployment, curls the front-end, then runs the **user-journey test**.
+6. **Deploy staging:** only on a push to `staging`, and only after steps 1–5 pass, CI calls `cd.yml` as a reusable workflow.
+
+**The user-journey test** ([tests/smoke/user-journey.sh](tests/smoke/user-journey.sh)) checks what a shopper does, not just that the page loads:
+
+1. List the catalogue.
+2. Log in as `user` / `password`.
+3. Empty the cart.
+4. Add the cheapest item.
+5. Check that the cart holds it.
+6. Place an order.
+
+It retries while services are still starting. On failure it prints the step, the HTTP status and the response, and exits 1. It runs in three places: the kind job, on the server inside `remote-deploy.sh` (which installs `jq` if missing), and in CD against the public URL. The script travels in the deploy bundle, so the server always has the copy CI tested.
 
 **CD** ([.github/workflows/cd.yml](.github/workflows/cd.yml), called by CI or started by hand):
 
@@ -103,8 +127,8 @@ CI blocks broken manifests before anything reaches AWS; only a fully green CI ru
 2. `terraform apply` builds or updates the infrastructure.
 3. Start the EC2 instance if the idle alarm stopped it (or wait if it is still stopping), then wait until it is Online in SSM.
 4. Upload the shop and monitoring manifests to S3 and create a presigned URL valid for 30 minutes.
-5. Over SSM, run `remote-deploy.sh` on the server: pin K3s to the private IP, download the bundle, apply the shop and Prometheus/Grafana, wait for every rollout, and smoke-test front-end, Prometheus and Grafana locally. It fails loudly at any step.
-6. End-to-end check: curl https://sockshop-staging.link through Route 53 and the ALB until it answers.
+5. Over SSM, run `remote-deploy.sh` on the server: pin K3s to the private IP, download the bundle, apply the shop and Prometheus/Grafana, wait for every rollout, smoke-test front-end, Prometheus and Grafana locally, and run the user-journey test. It fails loudly at any step.
+6. End-to-end check: curl https://sockshop-staging.link through Route 53 and the ALB until it answers, then run the user-journey test against the public URL.
 7. Delete the bundle from S3.
 
 CD uses the `staging` GitHub Environment, and a concurrency group stops two deploys running at once. There is no production job yet. When there is one, it will be manual: after the `staging` → `master` pull request is approved, an approved engineer starts the production deploy by hand. A merge never deploys on its own (see section 8).
@@ -148,6 +172,7 @@ For a staging demo I put low cost and simplicity first, accepting risks only whe
 | Deploy bundle leaked | Private state bucket; 30-minute presigned URL, masked in logs, file deleted after the run | None major |
 | Terraform state leaked or corrupted | S3 encrypted, versioned, public access blocked; DynamoDB lock; state out of Git | None major |
 | Server role too powerful | EC2 role has only the AWS-managed SSM policy | None |
+| Server and ALB misconfiguration | `trivy` scans the Terraform on every push; 2 findings accepted by design (public ALB, open outbound traffic for the node) | IMDSv2 not enforced, ALB keeps invalid headers, root disk not encrypted; ignored until 2027-01-31, then CI fails. Encrypting the disk replaces the server, so it is planned like a restore |
 | Old, unpinned images | Not yet addressed | Public `weaveworksdemos/*` images from 2016–17; `redis:alpine` untagged (`mongo` pinned to 4.4.0 on Nov 26); K3s 1.27 is end of life |
 
 ### Cost
@@ -164,7 +189,8 @@ For a staging demo I put low cost and simplicity first, accepting risks only whe
 
 | Risk | What I did | Still open |
 | --- | --- | --- |
-| Broken change reaches AWS | CD runs only after a fully green CI run, including a full kind deploy | CD runs `terraform apply -auto-approve` with no plan review |
+| Broken change reaches AWS | CD runs only after a fully green CI run: lint, Terraform checks, and a full kind deploy with the user-journey test | CD runs `terraform apply -auto-approve` with no plan review |
+| Shop loads but login, cart or checkout is broken | User-journey test places a real order in kind, on the server and through the public URL after every deploy | Kind and server-side runs not yet seen on GitHub / in a CD deploy |
 | Two deploys clash | One deploy path, a concurrency group and the DynamoDB lock | None |
 | Server or AZ lost | **Daily EBS snapshot, 7 kept; `make restore AZ=a\|b\|c`** rebuilds the server in any AZ | Up to 24 hours of data since the last snapshot |
 | Database data lost | Accepted for a demo: databases use emptyDir storage | A pod restart wipes orders and users; use persistent volumes |
@@ -177,6 +203,8 @@ The hardest problem was how K3s used the Elastic IP: about four certificate fixe
 
 | Date (2026) | Problem | Cause | Fix |
 | --- | --- | --- | --- |
+| Nov 30 | trivy flagged 6 HIGH/CRITICAL issues in the Terraform | Public ALB, open egress, no IMDSv2, ALB keeps invalid headers, unencrypted root disk | No infra change yet: each listed in `.trivyignore` with a reason; 3 open ones expire 2027-01-31 |
+| Nov 30 | ShellCheck found 2 real warnings | Bugs in `check-deployment-status.sh` and `staging/terraform-import.sh` | Fixed; 2 false positives disabled inline with a comment |
 | Nov 26 | Add to cart returned HTTP 500 | Untagged `mongo` pulled MongoDB 8.x, which removed the legacy wire opcodes the old carts driver uses | Pinned carts-db and orders-db to `mongo:4.4.0` |
 | Nov 25 | Login broke; Redis returned MISCONF | session-db had a read-only root filesystem and no `/data` volume, so snapshots failed and Redis refused all writes | Mounted an emptyDir at `/data` |
 | Nov 25 | Staging never auto-stopped | Idle threshold 5% CPU, but the node never drops below ~12% | Threshold raised to 15% |
@@ -208,6 +236,8 @@ The top priority is now production; GitHub OIDC and backups from the Nov 23 list
 | Medium | Reliability | PersistentVolumes (K3s local-path) for the databases | A pod restart loses all orders and users |
 | Medium | Supply chain | Pin every image tag; mirror to ECR with scan-on-push | Images are from 2016–17; `redis:alpine` is untagged; an untagged `mongo` already broke the cart once |
 | Medium | Platform | Upgrade K3s from 1.27 to a supported version | 1.27 is end of life |
+| Medium | Security | Fix the 3 open trivy findings before 2027-01-31: enforce IMDSv2 and drop invalid ALB headers (in place), encrypt the root disk (replaces the server, plan like a restore) | CI fails after the expiry date |
+| Medium | Testing | Confirm the user-journey test passes in the kind job and in a real CD deploy | Only the run against staging has been seen so far |
 | Low | Cost | AWS Budget + Cost Anomaly Detection (free) | Catch surprises early |
 | Low | Sizing | Run the load test in `manifests-loadtest/` | Size production on data, not guesses |
 
@@ -241,7 +271,8 @@ The biggest lesson: most failures came from small mismatches between files and a
 - **Infrastructure as Code:** with Terraform I can destroy and rebuild the whole environment. Remote state, a fixed IP and backups belong in place on day one, not after things break.
 - **Kubernetes in practice:** I learned to size memory for 14 services, to expose apps with NodePort or ingress, and how TLS certificate SANs work. Running kubectl on the server over SSM was simpler and safer than keeping the API reachable and patching its certificate.
 - **Networking:** a workaround can become the next bug. Pinning K3s to the Elastic IP fixed kubectl in May, then broke DNS inside the cluster once that IP was stale.
-- **CI/CD design:** a free kind cluster catches most errors before AWS costs money. There should be one deploy path, gated on green CI, and steps should fail loudly.
+- **CI/CD design:** a free kind cluster catches most errors before AWS costs money. There should be one deploy path, gated on green CI, and steps should fail loudly. A page that loads is not a working shop: login and the cart broke twice in November (Redis, then MongoDB) while the home page check stayed green, which is why the user-journey test now places a real order.
+- **Security scanning:** a scanner's findings don't all need fixing on day one. Writing down why each is accepted, and putting an expiry date on the ones still open, keeps them from being forgotten.
 - **Credentials:** OIDC was less work than expected and removes a whole class of risk; it should have been the starting point.
 - **Cloud cost:** a cost control is only real once you see it fire. The 5% idle alarm looked right but never triggered; measuring the real idle CPU (12%) fixed it. Fixed costs such as the ALB keep billing while the server is off.
 - **Defaults matter:** an uncommitted tfvars file meant CI would have paid for a bigger server, and a read-only filesystem silently broke Redis writes.

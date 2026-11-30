@@ -250,6 +250,11 @@ jobs:
           kubectl -n sock-shop get events --sort-by=.lastTimestamp | tail -n 100 || true
           kubectl -n sock-shop describe pods || true
           kubectl describe node | sed -n '/Allocated resources/,+20p' || true
+          for d in $(kubectl -n sock-shop get deploy -o name); do
+            echo "===== logs $d"
+            kubectl -n sock-shop logs "$d" --all-containers --tail=40 || true
+            kubectl -n sock-shop logs "$d" --all-containers --tail=20 --previous 2>/dev/null || true
+          done
 
   # Runs only when every check above is green, only for pushes to staging.
   deploy-staging:
