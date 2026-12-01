@@ -81,11 +81,13 @@ Running 24/7 (the idle alarm lowers the real EC2 cost):
 
 ## Deployment History
 
-- **Apr 2026, t3.micro → t3.small** (local `terraform.tfvars` override): 1 GiB RAM was
-  too small; the instance overloaded and SSM timed out.
-- **Nov 2026, t3.large → t3.medium** (default in [staging/variables.tf](staging/variables.tf)):
-  downsized to cut cost. If pods go `Pending`/`OOMKilled`, set
-  `master_instance_type` back to `t3.large`.
+- **Apr 2026, t3.micro → t3.small → t3.medium** (local `terraform.tfvars` override):
+  t3.micro (1 GiB) overloaded and SSM timed out; t3.small (2 GiB) still could not start
+  all services; t3.medium (4 GiB) runs the shop plus Prometheus and Grafana.
+- **Nov 2026, default corrected to t3.medium** (in [staging/variables.tf](staging/variables.tf)):
+  the committed default was still t3.large while the right size lived only in the
+  uncommitted `terraform.tfvars`, so CD would have deployed the larger, costlier server.
+  If pods go `Pending`/`OOMKilled`, set `master_instance_type` to `t3.large`.
 - **Nov 2026, locked down**: closed SSH/6443, moved access to SSM, added HTTPS, deployed
   monitoring, gated CD on green CI.
 - **Stale Elastic IP fix**: K3s advertised an old EIP, which broke in-cluster DNS and
