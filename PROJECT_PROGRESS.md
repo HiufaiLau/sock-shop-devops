@@ -292,11 +292,11 @@ Option B is the smallest setup that survives losing an AZ and runs the same way 
 The biggest lesson: most failures came from small mismatches between files and assumptions, not from the tools themselves.
 
 - **Infrastructure as Code:** with Terraform I can destroy and rebuild the whole environment. Remote state, a fixed IP and backups belong in place on day one, not after things break.
-- **Kubernetes in practice:** I learned to size memory for 14 services, to expose apps with NodePort or ingress, and how TLS certificate SANs work. Running kubectl on the server over SSM was simpler and safer than keeping the API reachable and patching its certificate.
-- **Networking:** a workaround can become the next bug. Pinning K3s to the Elastic IP fixed kubectl in May, then broke DNS inside the cluster once that IP was stale.
+- **Kubernetes in practice:** I learned to size memory for 14 services, to expose apps with a NodePort behind a load balancer, and how TLS certificate SANs work. Running kubectl on the server over SSM was simpler and safer than keeping the API reachable and patching its certificate.
+- **Networking:** a workaround can become the next bug. Pinning K3s to the Elastic IP fixed kubectl in May, then broke the cluster's internal API calls (CoreDNS never became ready, pods restarted thousands of times) once that IP was stale.
 - **CI/CD design:** a free kind cluster catches most errors before AWS costs money. There should be one deploy path, gated on green CI, and steps should fail loudly. A page that loads is not a working shop: login and the cart broke twice in November (Redis, then MongoDB) while the home page check stayed green, which is why the user-journey test now places a real order.
 - **Security scanning:** a scanner's findings don't all need fixing on day one. Writing down why each is accepted, and putting an expiry date on the ones still open, keeps them from being forgotten.
-- **Credentials:** OIDC was less work than expected and removes a whole class of risk; it should have been the starting point.
+- **Credentials:** OIDC was less work than expected and removes long-lived AWS keys from GitHub; it should have been the starting point.
 - **Cloud cost:** a cost control is only real once you see it fire. The 5% idle alarm looked right but never triggered; measuring the real idle CPU (12%) fixed it. Fixed costs such as the ALB keep billing while the server is off.
-- **Defaults matter:** an uncommitted tfvars file meant CI would have paid for a bigger server, and a read-only filesystem silently broke Redis writes.
+- **Defaults matter:** the `variables.tf` default was t3.large while the right size lived in an uncommitted tfvars, so CD would have paid for the bigger server. The session-db container had a read-only filesystem by default, so Redis refused all writes and login broke.
 - **Debugging:** reading logs over SSM and keeping one source of truth for ports and names solved most problems.
