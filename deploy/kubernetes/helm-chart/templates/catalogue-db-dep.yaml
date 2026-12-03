@@ -18,6 +18,11 @@ spec:
       containers:
       - name: catalogue-db
         image: {{if .Values.global.registry}}{{ .Values.global.registry }}/{{end}}{{ .Values.cataloguedb.image.repo }}:{{ .Values.cataloguedb.image.tag }}
+        # MySQL 5.7 breaks when the open-files limit is huge (kind/containerd);
+        # cap it before the image's normal entrypoint.
+        command: ["sh", "-c"]
+        args:
+        - h=$(ulimit -Hn); if [ "$h" = unlimited ] || [ "$h" -gt 65536 ]; then ulimit -n 65536; fi; exec docker-entrypoint.sh mysqld
         env:
           - name: MYSQL_ROOT_PASSWORD
             value: fake_password
@@ -26,6 +31,11 @@ spec:
         ports:
         - name: mysql
           containerPort: 3306
+        readinessProbe:
+          tcpSocket:
+            port: 3306
+          initialDelaySeconds: 5
+          periodSeconds: 5
         resources:
 {{ toYaml .Values.cataloguedb.resources | indent 10 }}
 

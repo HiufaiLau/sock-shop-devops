@@ -91,7 +91,7 @@ spec:
     spec:
       containers:
       - name: carts-db
-        image: mongo
+        image: mongo:4.4.0
         ports:
         - name: mongo
           containerPort: 27017
@@ -222,6 +222,12 @@ spec:
       containers:
       - name: catalogue-db
         image: weaveworksdemos/catalogue-db:0.3.0
+        # MySQL 5.7 breaks when the open-files limit is huge (kind/containerd
+        # sets ~1 billion), and catalogue then fails with "circuit breaker
+        # 'List' is open". Cap it before the image's normal entrypoint.
+        command: ["sh", "-c"]
+        args:
+        - h=$(ulimit -Hn); if [ "$h" = unlimited ] || [ "$h" -gt 65536 ]; then ulimit -n 65536; fi; exec docker-entrypoint.sh mysqld
         env:
           - name: MYSQL_ROOT_PASSWORD
             value: fake_password
@@ -230,6 +236,13 @@ spec:
         ports:
         - name: mysql
           containerPort: 3306
+        # Port 3306 only opens once init has finished (the init server runs
+        # without networking), so rollouts wait for a working database.
+        readinessProbe:
+          tcpSocket:
+            port: 3306
+          initialDelaySeconds: 5
+          periodSeconds: 5
       nodeSelector:
         beta.kubernetes.io/os: linux
 ---
@@ -314,7 +327,7 @@ spec:
   ports:
   - port: 80
     targetPort: 8079
-    nodePort: 30001
+    nodePort: 30080
   selector:
     name: front-end
 ---
@@ -405,7 +418,7 @@ spec:
     spec:
       containers:
       - name: orders-db
-        image: mongo
+        image: mongo:4.4.0
         ports:
         - name: mongo
           containerPort: 27017
@@ -667,6 +680,16 @@ spec:
               - SETGID
               - SETUID
           readOnlyRootFilesystem: true
+        # Redis writes RDB snapshots to /data. With a read-only root fs and no
+        # volume there, the first save fails and Redis then rejects all writes
+        # (MISCONF), which breaks front-end sessions. Sessions don't need to
+        # survive a pod restart, so an emptyDir is enough.
+        volumeMounts:
+        - mountPath: /data
+          name: data
+      volumes:
+        - name: data
+          emptyDir: {}
       nodeSelector:
         beta.kubernetes.io/os: linux
 ---

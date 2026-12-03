@@ -1,0 +1,22 @@
+# Trivy misconfiguration ignores for staging/ (CI job "Terraform checks").
+# Every entry needs a reason. Open findings carry an expiry date: after it,
+# CI fails again until the finding is fixed or the date is consciously moved.
+
+# --- Accepted by design -------------------------------------------------------
+# The ALB is the shop's public entry point (HTTPS on sockshop-staging.link).
+AVD-AWS-0053
+# Unrestricted egress: the K3s node has no NAT/VPC endpoints and must reach
+# Docker Hub, apt mirrors, get.k3s.io and the SSM endpoints. The ALB SG egress
+# could be narrowed to the node SG later; same rule ID, so it is covered here.
+AVD-AWS-0104
+
+# --- Open, fix pending --------------------------------------------------------
+# IMDSv2 not enforced on the K3s server (metadata_options http_tokens =
+# "required"). In-place change; confirm SSM agent / K3s are fine with it.
+AVD-AWS-0028 exp:2027-01-31
+# ALB does not drop invalid HTTP headers (drop_invalid_header_fields = true).
+# In-place change.
+AVD-AWS-0052 exp:2027-01-31
+# Root EBS volume not encrypted. Fixing it REPLACES the server (restore from an
+# encrypted snapshot copy), so plan it like a restore: make restore AZ=...
+AVD-AWS-0131 exp:2027-01-31
