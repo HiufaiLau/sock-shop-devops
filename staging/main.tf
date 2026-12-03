@@ -286,10 +286,39 @@ resource "aws_lb_target_group_attachment" "app" {
   port             = 30080
 }
 
-# Route 53 hosted zone
-data "aws_route53_zone" "main" {
-  name         = "sockshop-staging.link"
-  private_zone = false
+# Route 53 hosted zone. Managed here (not looked up) so `terraform destroy`
+# removes it ($0.50/month) and `terraform apply` brings it back.
+resource "aws_route53_zone" "main" {
+  name          = "sockshop-staging.link"
+  force_destroy = true
+
+  tags = {
+    Name        = "sockshop-${var.env}"
+    Project     = "sock-shop"
+    Environment = var.env
+  }
+}
+
+# A recreated zone gets new name servers, so point the registered domain at
+# them. This resource adopts the existing registration: destroying it only
+# drops it from state and never deletes or transfers the domain.
+# Route 53 Domains is only served from us-east-1.
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+}
+
+resource "aws_route53domains_registered_domain" "main" {
+  provider    = aws.us_east_1
+  domain_name = aws_route53_zone.main.name
+  auto_renew  = var.domain_auto_renew
+
+  dynamic "name_server" {
+    for_each = aws_route53_zone.main.name_servers
+    content {
+      name = name_server.value
+    }
+  }
 }
 
 # ACM Certificate
@@ -318,7 +347,7 @@ resource "aws_route53_record" "cert_validation" {
     }
   }
 
-  zone_id         = data.aws_route53_zone.main.zone_id
+  zone_id         = aws_route53_zone.main.zone_id
   name            = each.value.name
   type            = each.value.type
   records         = [each.value.record]
@@ -330,11 +359,15 @@ resource "aws_route53_record" "cert_validation" {
 resource "aws_acm_certificate_validation" "app" {
   certificate_arn         = aws_acm_certificate.app.arn
   validation_record_fqdns = [for r in aws_route53_record.cert_validation : r.fqdn]
+
+  # ACM can only see the validation record once the domain is delegated to
+  # this zone's name servers.
+  depends_on = [aws_route53domains_registered_domain.main]
 }
 
 # Route 53 alias record → ALB
 resource "aws_route53_record" "app" {
-  zone_id         = data.aws_route53_zone.main.zone_id
+  zone_id         = aws_route53_zone.main.zone_id
   name            = "sockshop-staging.link"
   type            = "A"
   allow_overwrite = true

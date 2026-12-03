@@ -137,6 +137,26 @@ data "aws_iam_policy_document" "github_deploy" {
       "route53:ListResourceRecordSets",
       "route53:ChangeResourceRecordSets",
       "route53:GetChange",
+      # staging/main.tf owns the hosted zone, so destroy/apply remove and
+      # recreate it.
+      "route53:CreateHostedZone",
+      "route53:DeleteHostedZone",
+      "route53:ChangeTagsForResource",
+    ]
+    resources = ["*"]
+  }
+
+  # Points the registered domain at a recreated zone's name servers.
+  # No register/transfer/delete actions: CD cannot buy or give away domains.
+  statement {
+    sid = "Route53DomainNameservers"
+    actions = [
+      "route53domains:GetDomainDetail",
+      "route53domains:ListTagsForDomain",
+      "route53domains:GetOperationDetail",
+      "route53domains:UpdateDomainNameservers",
+      "route53domains:EnableDomainAutoRenew",
+      "route53domains:DisableDomainAutoRenew",
     ]
     resources = ["*"]
   }

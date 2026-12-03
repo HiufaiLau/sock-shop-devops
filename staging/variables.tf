@@ -62,3 +62,9 @@ variable "restore_ami_id" {
   type        = string
   default     = ""
 }
+
+variable "domain_auto_renew" {
+  description = "Auto-renew the sockshop-staging.link registration (yearly charge). Off while the project is paused."
+  type        = bool
+  default     = false
+}
